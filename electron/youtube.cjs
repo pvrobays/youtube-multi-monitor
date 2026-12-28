@@ -1,5 +1,7 @@
 const https = require('https');
 
+const MAX_RESPONSE_BYTES = 5 * 1024 * 1024; // 5 MB safety cap
+
 const FALLBACK_VIDEOS = [
   {
     id: 'aqz-KE-bpKQ',
@@ -122,7 +124,15 @@ function httpsGetText(url, redirectCount = 0) {
         }
 
         const chunks = [];
-        res.on('data', (chunk) => chunks.push(chunk));
+        let totalBytes = 0;
+        res.on('data', (chunk) => {
+          totalBytes += chunk.length;
+          if (totalBytes > MAX_RESPONSE_BYTES) {
+            req.destroy(new Error('YouTube response exceeded size limit'));
+            return;
+          }
+          chunks.push(chunk);
+        });
         res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
       }
     );
@@ -134,17 +144,56 @@ function httpsGetText(url, redirectCount = 0) {
   });
 }
 
+function extractJsonObjectAt(text, startIndex) {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = startIndex; i < text.length; i += 1) {
+    const ch = text[i];
+
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        return text.slice(startIndex, i + 1);
+      }
+    }
+  }
+  return null;
+}
+
 function extractInitialData(html) {
-  const patterns = [
-    /var ytInitialData = ({.+?});<\/script>/,
-    /window\["ytInitialData"\] = ({.+?});<\/script>/,
-    /ytInitialData\s*=\s*({.+?});\s*<\/script>/,
+  const markers = [
+    /var\s+ytInitialData\s*=\s*/,
+    /window\["ytInitialData"\]\s*=\s*/,
+    /ytInitialData\s*=\s*/,
   ];
 
-  for (const regex of patterns) {
-    const match = html.match(regex);
-    if (match && match[1]) {
-      return JSON.parse(match[1]);
+  for (const marker of markers) {
+    const match = marker.exec(html);
+    if (!match) continue;
+
+    const jsonStart = html.indexOf('{', match.index + match[0].length);
+    if (jsonStart === -1) continue;
+
+    const jsonText = extractJsonObjectAt(html, jsonStart);
+    if (jsonText) {
+      return JSON.parse(jsonText);
     }
   }
   return null;

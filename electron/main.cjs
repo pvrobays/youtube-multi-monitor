@@ -5,6 +5,26 @@ const { startAppServer } = require('./server.cjs');
 
 let appServer = null;
 let isShuttingDown = false;
+let layoutInterval = null;
+let layoutTimeout = null;
+
+function clearLayoutTimers() {
+  if (layoutInterval) {
+    clearInterval(layoutInterval);
+    layoutInterval = null;
+  }
+  if (layoutTimeout) {
+    clearTimeout(layoutTimeout);
+    layoutTimeout = null;
+  }
+}
+
+function closeAppServer() {
+  if (appServer && appServer.server) {
+    appServer.server.close();
+    appServer = null;
+  }
+}
 
 function positionMonitorWindows(monitors) {
   if (!monitors || monitors.length === 0) return;
@@ -20,24 +40,31 @@ function positionMonitorWindows(monitors) {
       win.setBounds({ x, y, width, height });
     });
   } else {
-    // Single physical display: tile the two windows side-by-side
+    // Single physical display: tile the two windows side-by-side without overflowing
     const primary = screen.getPrimaryDisplay().workArea;
     const gap = 8;
-    const halfWidth = Math.max(600, Math.floor((primary.width - gap) / 2));
+    const minWinWidth = 600;
+    const halfWidth = Math.floor((primary.width - gap) / 2);
+    const win1Width = Math.min(primary.width, Math.max(minWinWidth, halfWidth));
+    const win2Width = Math.min(
+      primary.width,
+      Math.max(minWinWidth, primary.width - win1Width - gap)
+    );
+    const win2X = Math.max(primary.x, primary.x + primary.width - win2Width);
 
     if (monitors[0] && !monitors[0].isDestroyed()) {
       monitors[0].setBounds({
         x: primary.x,
         y: primary.y,
-        width: halfWidth,
+        width: win1Width,
         height: primary.height,
       });
     }
     if (monitors[1] && !monitors[1].isDestroyed()) {
       monitors[1].setBounds({
-        x: primary.x + halfWidth + gap,
+        x: win2X,
         y: primary.y,
-        width: primary.width - halfWidth - gap,
+        width: win2Width,
         height: primary.height,
       });
     }
@@ -70,6 +97,7 @@ function wireMonitorWindow(win, rank, multiMonitor) {
   win.on('closed', () => {
     if (isShuttingDown) return;
     isShuttingDown = true;
+    clearLayoutTimers();
     multiMonitor.destroyAllMonitors();
     if (process.platform !== 'darwin') {
       app.quit();
@@ -105,14 +133,21 @@ async function createWindows() {
   }
 
   // Wait for electron-multi-monitor to register Monitor 2, then apply clean layout
+  clearLayoutTimers();
   let attempts = 0;
-  const layoutTimer = setInterval(() => {
+  layoutInterval = setInterval(() => {
+    if (isShuttingDown) {
+      clearLayoutTimers();
+      return;
+    }
     attempts += 1;
     const monitors = multiMonitor.monitors;
     if (monitors.length >= 2) {
-      clearInterval(layoutTimer);
+      clearLayoutTimers();
       // Defer slightly so our layout runs after MultiMonitor's dom-ready default setSize/setPosition
-      setTimeout(() => {
+      layoutTimeout = setTimeout(() => {
+        layoutTimeout = null;
+        if (isShuttingDown) return;
         monitors.forEach((win, i) => {
           if (i > 0) wireMonitorWindow(win, i + 1, multiMonitor);
         });
@@ -120,7 +155,7 @@ async function createWindows() {
         console.log('[main] Both YouTube multi-monitor windows are ready!');
       }, 150);
     } else if (attempts > 100) {
-      clearInterval(layoutTimer);
+      clearLayoutTimers();
     }
   }, 100);
 }
@@ -130,18 +165,25 @@ app.whenReady().then(createWindows).catch((err) => {
   app.quit();
 });
 
+app.on('before-quit', () => {
+  isShuttingDown = true;
+  clearLayoutTimers();
+  closeAppServer();
+});
+
 app.on('window-all-closed', () => {
-  if (appServer && appServer.server) {
-    appServer.server.close();
-    appServer = null;
-  }
+  clearLayoutTimers();
+  closeAppServer();
   if (process.platform !== 'darwin') {
     app.quit();
   }
 });
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) {
+  if (
+    MultiMonitor.instance.monitors.length === 0 &&
+    BrowserWindow.getAllWindows().length === 0
+  ) {
     createWindows();
   }
 });

@@ -19,35 +19,49 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2',
 };
 
-function sendJson(res, statusCode, payload) {
+function sendJson(res, statusCode, payload, headOnly = false) {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
   });
-  res.end(body);
+  res.end(headOnly ? undefined : body);
 }
 
-function serveStaticFile(distDir, reqPath, res) {
-  const normalized = path.normalize(reqPath).replace(/^(\.\.[/\\])+/, '');
-  let filePath = path.join(distDir, normalized === '/' ? 'index.html' : normalized);
+function serveStaticFile(distDir, reqPath, res, headOnly = false) {
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(reqPath);
+  } catch {
+    res.writeHead(400);
+    res.end(headOnly ? undefined : 'Bad Request');
+    return;
+  }
 
-  if (!filePath.startsWith(distDir)) {
+  const resolvedDist = path.resolve(distDir);
+  const relativePath =
+    decodedPath === '/' ? 'index.html' : decodedPath.replace(/^\/+/, '');
+  let filePath = path.resolve(resolvedDist, relativePath);
+
+  if (
+    filePath !== resolvedDist &&
+    !filePath.startsWith(resolvedDist + path.sep)
+  ) {
     res.writeHead(403);
-    res.end('Forbidden');
+    res.end(headOnly ? undefined : 'Forbidden');
     return;
   }
 
   fs.stat(filePath, (err, stats) => {
     if (err || !stats.isFile()) {
       // SPA fallback to index.html
-      filePath = path.join(distDir, 'index.html');
+      filePath = path.join(resolvedDist, 'index.html');
     }
 
     fs.readFile(filePath, (readErr, data) => {
       if (readErr) {
         res.writeHead(404);
-        res.end('Not Found — run `npm run build` first');
+        res.end(headOnly ? undefined : 'Not Found — run `npm run build` first');
         return;
       }
 
@@ -55,7 +69,7 @@ function serveStaticFile(distDir, reqPath, res) {
       res.writeHead(200, {
         'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
       });
-      res.end(data);
+      res.end(headOnly ? undefined : data);
     });
   });
 }
@@ -64,26 +78,32 @@ function startAppServer({ distDir, port = 0, apiOnly = false }) {
   return new Promise((resolve, reject) => {
     const server = http.createServer(async (req, res) => {
       try {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          res.writeHead(405, { Allow: 'GET, HEAD' });
+          res.end('Method Not Allowed');
+          return;
+        }
+        const headOnly = req.method === 'HEAD';
         const parsed = new URL(req.url, 'http://localhost');
 
         if (parsed.pathname === '/api/health') {
-          sendJson(res, 200, { ok: true });
+          sendJson(res, 200, { ok: true }, headOnly);
           return;
         }
 
         if (parsed.pathname === '/api/search') {
           const query = parsed.searchParams.get('q') || '';
           const result = await searchYouTube(query);
-          sendJson(res, 200, result);
+          sendJson(res, 200, result, headOnly);
           return;
         }
 
         if (apiOnly) {
-          sendJson(res, 404, { error: 'Not found' });
+          sendJson(res, 404, { error: 'Not found' }, headOnly);
           return;
         }
 
-        serveStaticFile(distDir, parsed.pathname, res);
+        serveStaticFile(distDir, parsed.pathname, res, headOnly);
       } catch (err) {
         console.error('[server] Error handling request:', err);
         sendJson(res, 500, { error: 'Internal server error' });

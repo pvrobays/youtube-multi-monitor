@@ -110,6 +110,7 @@ export default function SearchMonitor({
               type="button"
               className="ghost-btn"
               onClick={onPrevVideo}
+              disabled={videos.length === 0}
               title="Previous video"
             >
               ‹ Prev
@@ -118,6 +119,7 @@ export default function SearchMonitor({
               type="button"
               className="ghost-btn"
               onClick={onNextVideo}
+              disabled={videos.length === 0}
               title="Next video"
             >
               Next ›

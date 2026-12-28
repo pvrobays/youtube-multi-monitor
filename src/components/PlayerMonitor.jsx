@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo, useRef } from 'react';
 
 export default function PlayerMonitor({
   video,
@@ -11,6 +11,19 @@ export default function PlayerMonitor({
   onNextVideo,
   onClearVideo,
 }) {
+  // Capture the autoplay preference when switching videos so toggling Autoplay
+  // does not reload or interrupt the currently playing video.
+  const autoplayRef = useRef(autoplay);
+  autoplayRef.current = autoplay;
+
+  const videoId = video ? video.id : null;
+  const embedUrl = useMemo(() => {
+    if (!videoId) return '';
+    return `https://www.youtube.com/embed/${encodeURIComponent(
+      videoId
+    )}?autoplay=${autoplayRef.current ? 1 : 0}&rel=0&modestbranding=1`;
+  }, [videoId]);
+
   if (!video) {
     const firstVideo = videos && videos.length > 0 ? videos[0] : null;
     return (
@@ -50,10 +63,6 @@ export default function PlayerMonitor({
       </div>
     );
   }
-
-  const embedUrl = `https://www.youtube.com/embed/${encodeURIComponent(
-    video.id
-  )}?autoplay=${autoplay ? 1 : 0}&rel=0&modestbranding=1`;
 
   return (
     <div className="player-monitor">
@@ -113,7 +122,7 @@ export default function PlayerMonitor({
 
       <div className="player-stage">
         <iframe
-          key={`${video.id}-${autoplay ? 'auto' : 'manual'}`}
+          key={video.id}
           className="player-iframe"
           src={embedUrl}
           title={video.title}

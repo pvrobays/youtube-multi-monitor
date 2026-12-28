@@ -25,18 +25,21 @@ function waitForServer(url, timeoutMs = 30000) {
   });
 }
 
-const vite = spawn(
-  process.platform === 'win32' ? 'npx.cmd' : 'npx',
-  ['vite', '--port', String(VITE_PORT)],
-  {
-    stdio: 'inherit',
-    env: { ...process.env, API_PORT: String(API_PORT) },
-  }
-);
+const isWindows = process.platform === 'win32';
+const npxBin = isWindows ? 'npx.cmd' : 'npx';
+
+const vite = spawn(npxBin, ['vite', '--port', String(VITE_PORT)], {
+  stdio: 'inherit',
+  shell: isWindows,
+  env: { ...process.env, API_PORT: String(API_PORT) },
+});
 
 let electronProc = null;
+let shuttingDown = false;
 
 function shutdown(code = 0) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   if (electronProc && !electronProc.killed) electronProc.kill();
   if (vite && !vite.killed) vite.kill();
   process.exit(code);
@@ -45,25 +48,20 @@ function shutdown(code = 0) {
 process.on('SIGINT', () => shutdown(0));
 process.on('SIGTERM', () => shutdown(0));
 
-vite.on('exit', (code) => {
-  if (electronProc && !electronProc.killed) electronProc.kill();
-  process.exit(code ?? 0);
-});
+vite.on('exit', (code) => shutdown(code ?? 0));
 
 waitForServer(VITE_URL)
   .then(() => {
-    electronProc = spawn(
-      process.platform === 'win32' ? 'npx.cmd' : 'npx',
-      ['electron', '.'],
-      {
-        stdio: 'inherit',
-        env: {
-          ...process.env,
-          VITE_DEV_SERVER_URL: VITE_URL,
-          API_PORT: String(API_PORT),
-        },
-      }
-    );
+    if (shuttingDown) return;
+    electronProc = spawn(npxBin, ['electron', '.'], {
+      stdio: 'inherit',
+      shell: isWindows,
+      env: {
+        ...process.env,
+        VITE_DEV_SERVER_URL: VITE_URL,
+        API_PORT: String(API_PORT),
+      },
+    });
 
     electronProc.on('exit', (code) => shutdown(code ?? 0));
   })

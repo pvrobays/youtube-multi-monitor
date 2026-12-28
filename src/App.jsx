@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Monitors } from 'electron-multi-monitor-react';
 import SearchMonitor from './components/SearchMonitor';
 import PlayerMonitor from './components/PlayerMonitor';
@@ -106,29 +106,51 @@ export default function App({ mode }) {
   const [selectedVideo, setSelectedVideo] = useState(null);
   const [autoplay, setAutoplay] = useState(true);
 
+  const abortControllerRef = useRef(null);
+  const requestSeqRef = useRef(0);
+
   const fetchVideos = useCallback(async (queryText) => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const seq = requestSeqRef.current + 1;
+    requestSeqRef.current = seq;
+
     setLoading(true);
     setError('');
     try {
       const res = await fetch(
-        `/api/search?q=${encodeURIComponent(queryText || '')}`
+        `/api/search?q=${encodeURIComponent(queryText || '')}`,
+        { signal: controller.signal }
       );
       if (!res.ok) {
         throw new Error(`Search failed (${res.status})`);
       }
       const data = await res.json();
+      if (requestSeqRef.current !== seq) return;
       setVideos(Array.isArray(data.videos) ? data.videos : []);
       setSource(data.source || 'youtube');
       setActiveQuery(queryText || '');
     } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      if (requestSeqRef.current !== seq) return;
       setError(err.message || 'Unable to load videos');
     } finally {
-      setLoading(false);
+      if (requestSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     fetchVideos('');
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+    };
   }, [fetchVideos]);
 
   const handleSearchSubmit = useCallback(
