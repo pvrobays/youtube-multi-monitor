@@ -49,8 +49,12 @@ function syncStylesToSecondaryWindows() {
 }
 
 function useMonitorsReady(isElectronMode) {
-  const [ready, setReady] = useState(!isElectronMode);
-  const [monitorCount, setMonitorCount] = useState(isElectronMode ? 1 : 2);
+  const [ready, setReady] = useState(
+    () => !isElectronMode || Boolean(window.electronMultiMonitor?.isReady)
+  );
+  const [monitorCount, setMonitorCount] = useState(() =>
+    isElectronMode ? window.electronMultiMonitor?.numberOfMonitors || 1 : 2
+  );
 
   useEffect(() => {
     if (!isElectronMode) return undefined;
@@ -61,32 +65,23 @@ function useMonitorsReady(isElectronMode) {
       return undefined;
     }
 
-    const expectedOthers = Math.max(0, (emm.numberOfMonitors || 1) - 1);
-
-    const checkReady = () => {
-      const currentOthers = emm.otherMonitors ? emm.otherMonitors.length : 0;
-      setMonitorCount(1 + currentOthers);
-      if (currentOthers >= expectedOthers) {
-        syncStylesToSecondaryWindows();
-        setReady(true);
-        return true;
-      }
-      return false;
+    let cancelled = false;
+    const handleReady = (resolvedEmm) => {
+      if (cancelled) return;
+      syncStylesToSecondaryWindows();
+      setMonitorCount(1 + (resolvedEmm.otherMonitors?.length || 0));
+      setReady(true);
     };
 
-    if (checkReady()) return undefined;
+    if (emm.isReady) {
+      handleReady(emm);
+    } else {
+      emm.ready.then(handleReady);
+    }
 
-    let elapsed = 0;
-    const interval = setInterval(() => {
-      elapsed += 50;
-      if (checkReady() || elapsed >= 5000) {
-        syncStylesToSecondaryWindows();
-        setReady(true);
-        clearInterval(interval);
-      }
-    }, 50);
-
-    return () => clearInterval(interval);
+    return () => {
+      cancelled = true;
+    };
   }, [isElectronMode]);
 
   return { ready, monitorCount };
