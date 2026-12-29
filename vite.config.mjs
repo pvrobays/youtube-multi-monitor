@@ -17,7 +17,5 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    // Target Chromium 91 (Electron 13, required by electron-multi-monitor@1.0.0)
-    target: 'chrome91',
   },
 });
