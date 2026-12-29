@@ -5,11 +5,63 @@ const { startAppServer } = require('./server.cjs');
 
 let appServer = null;
 let isShuttingDown = false;
+let forceDestroyTimer = null;
+
+function clearForceDestroyTimer() {
+  if (forceDestroyTimer) {
+    clearTimeout(forceDestroyTimer);
+    forceDestroyTimer = null;
+  }
+}
 
 function closeAppServer() {
   if (appServer && appServer.server) {
-    appServer.server.close();
+    const { server } = appServer;
     appServer = null;
+    server.close();
+    if (typeof server.closeAllConnections === 'function') {
+      server.closeAllConnections();
+    }
+  }
+}
+
+function closeAllMonitorsGracefully(multiMonitor, shouldQuit = false) {
+  const remaining = new Set([
+    ...multiMonitor.monitors,
+    ...BrowserWindow.getAllWindows(),
+  ]);
+
+  let openCount = 0;
+  for (const win of remaining) {
+    if (win && !win.isDestroyed()) {
+      openCount += 1;
+      win.close();
+    }
+  }
+
+  if (openCount === 0) {
+    clearForceDestroyTimer();
+    if (shouldQuit) {
+      app.quit();
+    }
+    return;
+  }
+
+  clearForceDestroyTimer();
+  forceDestroyTimer = setTimeout(() => {
+    forceDestroyTimer = null;
+    multiMonitor.destroyAllMonitors();
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        win.destroy();
+      }
+    }
+    if (shouldQuit) {
+      app.quit();
+    }
+  }, 1500);
+  if (typeof forceDestroyTimer.unref === 'function') {
+    forceDestroyTimer.unref();
   }
 }
 
@@ -85,10 +137,8 @@ function wireMonitorWindow(win, rank, multiMonitor) {
   win.on('closed', () => {
     if (isShuttingDown) return;
     isShuttingDown = true;
-    multiMonitor.destroyAllMonitors();
-    if (process.platform !== 'darwin') {
-      app.quit();
-    }
+    closeAppServer();
+    closeAllMonitorsGracefully(multiMonitor, process.platform !== 'darwin');
   });
 }
 
@@ -128,15 +178,24 @@ app.whenReady().then(createWindows).catch((err) => {
 });
 
 app.on('before-quit', () => {
+  if (isShuttingDown) return;
   isShuttingDown = true;
   closeAppServer();
+  closeAllMonitorsGracefully(MultiMonitor.instance, false);
 });
 
 app.on('window-all-closed', () => {
+  clearForceDestroyTimer();
   closeAppServer();
   if (process.platform !== 'darwin') {
     app.quit();
   }
+});
+
+app.on('will-quit', () => {
+  clearForceDestroyTimer();
+  closeAppServer();
+  MultiMonitor.instance.destroyAllMonitors();
 });
 
 app.on('activate', () => {
