@@ -4,12 +4,22 @@
   "version": "2.0.0",
   "description": "Two-window YouTube demo powered by electron-multi-monitor",
   "main": "electron/main.cjs",
+  "homepage": "https://github.com/pvrobays/youtube-multi-monitor",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pvrobays/youtube-multi-monitor.git"
+  },
   "scripts": {
     "dev:renderer": "vite",
     "dev": "node scripts/dev.mjs",
     "build": "vite build",
     "start": "npm run build && electron .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "pack": "npm run build && electron-builder --dir",
+    "dist": "npm run build && electron-builder --publish never",
+    "dist:win": "npm run build && electron-builder --win --publish never",
+    "dist:mac": "npm run build && electron-builder --mac --publish never",
+    "dist:linux": "npm run build && electron-builder --linux --publish never"
   },
   "keywords": [
     "electron",
@@ -33,6 +43,7 @@
   "devDependencies": {
     "@vitejs/plugin-react": "^6.4.0",
     "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "vite": "^8.4.6"
   },
   "allowScripts": {
