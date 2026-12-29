@@ -1,0 +1,61 @@
+appId: com.pvrobays.youtube-multi-monitor
+productName: YouTube Multi-Monitor
+copyright: Copyright © Pieter-Jan Van Robays
+
+directories:
+  buildResources: build-resources
+  output: release
+
+files:
+  - dist/**/*
+  - electron/**/*
+  - package.json
+
+asar: true
+
+artifactName: "${name}-${version}-${os}-${arch}.${ext}"
+
+win:
+  icon: build-resources/icon.png
+  target:
+    - target: portable
+      arch:
+        - x64
+    - target: nsis
+      arch:
+        - x64
+
+portable:
+  artifactName: "${name}-${version}-win-${arch}-portable.${ext}"
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  artifactName: "${name}-${version}-win-${arch}-setup.${ext}"
+
+mac:
+  icon: build-resources/icon.png
+  category: public.app-category.video
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+
+dmg:
+  artifactName: "${name}-${version}-mac-${arch}.${ext}"
+
+linux:
+  icon: build-resources/icon.png
+  category: AudioVideo
+  maintainer: Pieter-Jan Van Robays <pieterjan.vanrobays@gmail.com>
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
