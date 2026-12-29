@@ -1,7 +1,79 @@
-const { app, BrowserWindow, screen, shell } = require('electron');
+const { app, BrowserWindow, screen, shell, webFrameMain } = require('electron');
 const path = require('path');
 const { MultiMonitor } = require('electron-multi-monitor');
 const { startAppServer } = require('./server.cjs');
+
+const YOUTUBE_EMBED_URL_RE =
+  /^https:\/\/(www\.)?(youtube\.com|youtube-nocookie\.com)\/embed\//i;
+
+// Electron 13 ships Chromium 91, where `click` events are still `MouseEvent`
+// rather than `PointerEvent` (changed in Chromium 109+). YouTube's embed seek
+// bar checks `event instanceof PointerEvent && event.pointerType === "mouse"`
+// in its click handler, so clicking the seek bar did nothing while dragging
+// worked. This shim restores PointerEvent-compatible `click` semantics inside
+// YouTube embed iframes without replacing the trusted event.
+const YT_CLICK_POINTER_SHIM = `(() => {
+  if (window.__ytClickPointerEventShim || typeof PointerEvent === 'undefined') {
+    return;
+  }
+  window.__ytClickPointerEventShim = true;
+
+  let lastPointerType = 'mouse';
+  let lastPointerId = 1;
+  let lastPointerTime = 0;
+
+  const recordPointer = (e) => {
+    if (e.pointerType) lastPointerType = e.pointerType;
+    if (typeof e.pointerId === 'number') lastPointerId = e.pointerId;
+    lastPointerTime = Date.now();
+  };
+  window.addEventListener('pointerdown', recordPointer, true);
+  window.addEventListener('pointerup', recordPointer, true);
+
+  const isLegacyClickEvent = (e) =>
+    e instanceof MouseEvent &&
+    !PointerEvent.prototype.isPrototypeOf(e) &&
+    (e.type === 'click' || e.type === 'auxclick' || e.type === 'contextmenu');
+
+  const isPointerDrivenClick = (e) =>
+    e.detail > 0 || Date.now() - lastPointerTime < 500;
+
+  const origHasInstance = Function.prototype[Symbol.hasInstance];
+  Object.defineProperty(PointerEvent, Symbol.hasInstance, {
+    configurable: true,
+    value(instance) {
+      if (origHasInstance.call(this, instance)) return true;
+      return this === PointerEvent && isLegacyClickEvent(instance);
+    },
+  });
+
+  if (!('pointerType' in MouseEvent.prototype)) {
+    Object.defineProperty(MouseEvent.prototype, 'pointerType', {
+      configurable: true,
+      get() {
+        if (!isLegacyClickEvent(this)) return undefined;
+        return isPointerDrivenClick(this) ? lastPointerType : '';
+      },
+    });
+  }
+
+  if (!('pointerId' in MouseEvent.prototype)) {
+    Object.defineProperty(MouseEvent.prototype, 'pointerId', {
+      configurable: true,
+      get() {
+        if (!isLegacyClickEvent(this)) return undefined;
+        return isPointerDrivenClick(this) ? lastPointerId : -1;
+      },
+    });
+  }
+})();`;
+
+function injectYouTubeClickShim(frameProcessId, frameRoutingId) {
+  if (!webFrameMain) return;
+  const frame = webFrameMain.fromId(frameProcessId, frameRoutingId);
+  if (!frame || !frame.url || !YOUTUBE_EMBED_URL_RE.test(frame.url)) return;
+  frame.executeJavaScript(YT_CLICK_POINTER_SHIM).catch(() => {});
+}
 
 let appServer = null;
 let isShuttingDown = false;
@@ -159,6 +231,25 @@ async function createWindows() {
     }
   }, 100);
 }
+
+app.on('web-contents-created', (_event, contents) => {
+  contents.on(
+    'did-frame-navigate',
+    (_navEvent, url, _code, _status, isMainFrame, processId, routingId) => {
+      if (!isMainFrame && YOUTUBE_EMBED_URL_RE.test(url || '')) {
+        injectYouTubeClickShim(processId, routingId);
+      }
+    }
+  );
+  contents.on(
+    'did-frame-finish-load',
+    (_loadEvent, isMainFrame, processId, routingId) => {
+      if (!isMainFrame) {
+        injectYouTubeClickShim(processId, routingId);
+      }
+    }
+  );
+});
 
 app.whenReady().then(createWindows).catch((err) => {
   console.error('[main] Failed to launch YouTube Multi-Monitor:', err);
